@@ -1,0 +1,44 @@
+diff --git a/generative/component_select.py b/generative/component_select.py
+--- a/generative/component_select.py
++++ b/generative/component_select.py
+@@ -20,7 +20,8 @@
+ 
+ import ctypes
+ import os
+-from functools import lru_cache
++from functools import lru_cache,reduce
++from operator import and_
+ 
+ _I=ctypes.c_int64
+ class _Row(ctypes.Structure):
+@@ -119,14 +120,23 @@
+             for v in sequence}
+ 
+ 
++def _forced_ancestors(roots,goals,allowed):
++    """Compute inevitable ancestors once on the fixed topological order."""
++    V=list(allowed)
++    need=dict.fromkeys(roots,0)
++    total=0
++    for i,v in enumerate(V):
++        opts=allowed[v]
++        # Every alternative needs the union of its two operand closures.
++        mask=reduce(and_,(need[a]|need[b] for _,a,b in opts),-1)
++        if mask<0:raise ValueError('No earlier recipe')
++        need[v]=mask|(1<<i)
++    for v in goals:total|=need[v]
++    return set(roots)|{v for i,v in enumerate(V) if total>>i&1}
++
++
+ def components(p,allowed,primary):
+-    fixed=set(p.seeds)|set(p.targets)
+-    while True:
+-        before=len(fixed)
+-        for v in tuple(fixed-set(p.seeds)):
+-            choices=[set(r[1:])-fixed for r in allowed[v]]
+-            if all(choices):fixed.update(set.intersection(*choices))
+-        if len(fixed)==before:break
++    fixed=_forced_ancestors(set(p.seeds),set(p.targets),allowed)
+     if fixed-set(p.seeds)-primary.keys():raise RuntimeError("forced value absent from feasible incumbent")
+     constraints={};todo=list(fixed-set(p.seeds));seen=set()
+     while todo:
