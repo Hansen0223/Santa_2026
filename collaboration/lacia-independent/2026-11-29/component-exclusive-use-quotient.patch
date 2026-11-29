@@ -1,0 +1,105 @@
+diff --git a/generative/component_select.py b/generative/component_select.py
+--- a/generative/component_select.py
++++ b/generative/component_select.py
+@@ -1,6 +1,6 @@
+ """Extract a short program from several graphs using independent Boolean components."""
+ import argparse
+-from collections import defaultdict
++from collections import Counter,defaultdict
+ from concurrent.futures import ProcessPoolExecutor,as_completed
+ import hashlib
+ import heapq
+@@ -167,33 +167,70 @@
+     return fixed,list(group.values())
+ 
+ 
++def _exclusive_support(rules,fixed):
++    """Co-select private operands with their sole consumer and charge both.
++
++    If every recipe for optional u uses v, selecting u requires v.
++    When u is not selected and nobody else uses v, its positive cost
++    makes dropping v safe. It remains necessary to enforce v's own rules.
++    """
++    users=defaultdict(set);spec={}
++    vals=set()
++    for u,opts in rules:
++        spec[u]=opts
++        if u not in fixed:vals.add(u)
++        for opt in opts:
++            for v in opt:
++                assert v not in fixed
++                vals.add(v);users[v].add(u)
++    links={}
++    for v,us in users.items():
++        if len(us)!=1:continue
++        (u,)=us
++        if u!=v and u not in fixed and all(v in x for x in spec[u]):links[v]=u
++    def representative(v):
++        seen=set()
++        while v in links:
++            if v in seen:raise ValueError('not a DAG')
++            seen.add(v);v=links[v]
++        return v
++    roots={v:representative(v) for v in vals} if links else dict(zip(vals,vals))
++    weights=Counter(roots.values());compressed=[]
++    for v,opts in rules:
++        out=None if v in fixed else roots[v]
++        q={tuple(sorted({roots[x] for x in o}-{out})) for o in opts}
++        if () in q:continue
++        singles={x[0] for x in q if len(x)==1}
++        q=tuple(sorted(x for x in q if len(x)<=1 or not singles.intersection(x)))
++        compressed.append((out,q))
++    return roots,weights,compressed
++
++
+ def select_component(rules,fixed,primary,seconds):
+-    cp=load_solver()
+-    model=cp.CpModel()
+-    values={x for _,choices in rules for option in choices for x in option}
+-    values.update(v for v,_ in rules if v not in fixed)
+-    active={x:model.new_bool_var("") for x in sorted(values)}
++    root,w,Q=_exclusive_support(rules,fixed)
++    cp=load_solver();model=cp.CpModel()
++    active={x:model.new_bool_var("") for x in sorted(w)}
+     pair={}
+-    for v,options in rules:
+-        clause=[] if v in fixed else [~active[v]]
+-        for opt in options:
+-            if len(opt)==1:clause.append(active[opt[0]])
++    for v,opts in Q:
++        clause=[] if v is None else [~active[v]]
++        for t in opts:
++            if len(t)==1:
++                clause.append(active[t[0]])
+             else:
+-                if opt not in pair:
+-                    both=model.new_bool_var("");pair[opt]=both
+-                    for x in opt:model.add_implication(both,active[x])
+-                clause.append(pair[opt])
++                if t not in pair:
++                    a=model.new_bool_var("");pair[t]=a
++                    for x in t:model.add_implication(a,active[x])
++                clause.append(pair[t])
+         model.add_bool_or(clause)
+-    feasible=values&primary.keys()
+-    for x,b in active.items():model.add_hint(b,int(x in feasible))
+-    for (a,b),use in pair.items():model.add_hint(use,int(a in feasible and b in feasible))
+-    total=sum(active.values());model.add(total<=len(feasible));model.minimize(total)
+-    solver=cp.CpSolver();solver.parameters.num_search_workers=1
+-    solver.parameters.max_time_in_seconds=seconds
+-    status=solver.solve(model)
+-    if status in (cp.FEASIBLE,cp.OPTIMAL):
+-        return {x for x,b in active.items() if solver.value(b)},status==cp.OPTIMAL
+-    return feasible,False
++    feasible=w.keys()&primary.keys()
++    for v,b in active.items():model.add_hint(b,int(v in feasible))
++    for (a,b),x in pair.items():model.add_hint(x,int(a in feasible and b in feasible))
++    total=sum(w[v]*x for v,x in active.items())
++    model.add(total<=sum(w[v] for v in feasible));model.minimize(total)
++    s=cp.CpSolver();s.parameters.num_search_workers=1;s.parameters.max_time_in_seconds=seconds
++    ret=s.solve(model)
++    keep={v for v,b in active.items() if s.value(b)} if ret in (cp.OPTIMAL,cp.FEASIBLE) else feasible
++    return {v for v,r in root.items() if r in keep},ret==cp.OPTIMAL
+ 
+ 
+ def solve(p,programs,trials,seconds,candidate_bank=None):
