@@ -1,0 +1,29 @@
+diff --git a/generative/component_recipe_bank.cpp b/generative/component_recipe_bank.cpp
+index b439a9a..f048752 100644
+--- a/generative/component_recipe_bank.cpp
++++ b/generative/component_recipe_bank.cpp
+@@ -21,7 +21,15 @@
+         index.reserve(nw);
+         std::vector<std::vector<RecipeBankRow>> choices(nw);
+         int64_t ceiling=0;
++        // Fast negative test: every exact key marks a bit. Collisions
++        // only cause extra visits to the authoritative unordered_map.
++        uint64_t occupied[512]={};
++        auto bucket=[](int64_t x) {
++            return (uint64_t(x)*UINT64_C(11400714819323198485)) >> 49;
++        };
+         for (int64_t i=0;i<nw;++i) {
++            auto b=bucket(outputs[i]);
++            occupied[b>>6]|=uint64_t(1)<<(b&63);
+             index.emplace(outputs[i],i);
+             ceiling=std::max(ceiling,outputs[i]);
+         }
+@@ -29,6 +37,8 @@
+         ceiling=std::min(ceiling,limit);
+         int64_t count=0;
+         auto append=[&](int64_t out,int64_t a,int64_t b,int64_t op) {
++            const auto bit=bucket(out);
++            if (!(occupied[bit>>6] & (uint64_t(1) << (bit&63)))) return;
+             auto it=index.find(out);
+             if(it==index.end()) return;
+             auto &group=choices[it->second];
