@@ -1,0 +1,128 @@
+--- a/graph.py
++++ b/graph.py
+@@ -60,6 +60,35 @@
+     return active
+ 
+ 
++def _operand_union_blocks(groups, target_count):
++    """Build exact OR tables for five consecutive operand groups at a time."""
++    keep = [(1 << len(groups)) - 1] * target_count
++    operands = []
++    for i, (pattern, values) in enumerate(groups.items()):
++        operands.append(values)
++        while pattern:
++            bit = pattern & -pattern
++            pattern ^= bit
++            keep[bit.bit_length() - 1] ^= 1 << i
++    tables = []
++    for i in range(0, len(operands), 5):
++        row = [0]
++        for value in operands[i:i + 5]:
++            row += [old | value for old in row]
++        tables.append(row)
++    return keep, tables
++
++
++def _needed_operands(blocks, alive):
++    needed = 0
++    for table in blocks:
++        needed |= table[alive & 31]
++        alive >>= 5
++        if not alive:
++            break
++    return needed
++
++
+ def _target_orders(puzzle: Puzzle, graph: Graph, width: int):
+     """Keep target orders whose prefixes expose few values to unfinished work."""
+     targets = tuple(dict.fromkeys(t for t in puzzle.targets if t not in puzzle.seeds))
+@@ -69,40 +98,62 @@
+     seed_bits = 0
+     for seed in puzzle.seeds:
+         seed_bits |= bits[seed]
++    goal_bits = {value: 1 << index for index, value in enumerate(targets)}
++    # Ancestor goals determine the added coverage when a target is computed.
++    ancestor_goals = dict.fromkeys(puzzle.seeds, 0)
+     for value, (_, left, right) in graph.items():
+         closures[value] = bits[value] | closures[left] | closures[right]
+-    target_specs = [(bits[value], closures[value], 1 << index, value)
+-                    for index, value in enumerate(targets)]
++        ancestor_goals[value] = (goal_bits.get(value, 0) |
++                                 ancestor_goals[left] | ancestor_goals[right])
++    target_specs = [(bits[value], closures[value], ancestor_goals[value], value)
++                    for value in targets]
++    # In reverse topological order, propagate finished consumers' goal
++    # membership to each operand. No scan of every target per recipe.
++    membership = goal_bits.copy()
+     groups = defaultdict(int)
+-    for value, (_, left, right) in graph.items():
+-        membership = 0
+-        for _, closure, target_bit, _ in target_specs:
+-            if closure & bits[value]:
+-                membership |= target_bit
+-        groups[membership] |= bits[left] | bits[right]
++    for value, (_, left, right) in reversed(graph.items()):
++        mask = membership.get(value, 0)
++        membership[left] = membership.get(left, 0) | mask
++        if right != left:
++            membership[right] = membership.get(right, 0) | mask
++        groups[mask] |= bits[left] | bits[right]
+     max_mask = (1 << len(targets)) - 1
+-    # Coverage distributes over computed | closure and never depends on
+-    # the path used to produce the same computed values.
+-    target_specs = [(bit, closure, sum(p for member, _, p, _ in target_specs
+-                                      if closure & member), value)
+-                    for bit, closure, _, value in target_specs]
++    use_blocks = len(groups) >= 20 and width >= 6
++    if use_blocks:
++        keep, tables = _operand_union_blocks(groups, len(targets))
++        all_alive = (1 << len(groups)) - 1
++        closure_keep = {}
++        for _, _, coverage, target in target_specs:
++            mask = all_alive
++            while coverage:
++                bit = coverage & -coverage
++                coverage ^= bit
++                mask &= keep[bit.bit_length() - 1]
++            closure_keep[target] = mask
++    else:
++        all_alive = 0
++        closure_keep = dict.fromkeys(targets, 0)
+     needed_cache = {}
+-    beam = [(0, 0, seed_bits, (), 0)]
++    beam = [(0, 0, seed_bits, (), 0, all_alive)]
+     complete = []
+     for _ in targets:
+         next_states = {}
+-        for peak, _, computed, order, prior_covered in beam:
++        for peak, _, computed, order, prior_covered, prior_alive in beam:
+             for bit, closure, closure_covered, target in target_specs:
+                 if computed & bit:
+                     continue
+                 combined = computed | closure
+                 covered = prior_covered | closure_covered
++                alive = prior_alive & closure_keep[target]
+                 needed = needed_cache.get(covered)
+                 if needed is None:
+                     needed = 0
+-                    for pattern, inputs in groups.items():
+-                        if not pattern & covered:
+-                            needed |= inputs
++                    if use_blocks:
++                        needed = _needed_operands(tables, alive)
++                    else:
++                        for pattern, inputs in groups.items():
++                            if not pattern & covered:
++                                needed |= inputs
+                     if len(needed_cache) < 4096:
+                         needed_cache[covered] = needed
+                 boundary = (combined & needed).bit_count()
+@@ -110,7 +161,7 @@
+                 if covered == max_mask:
+                     complete.append(rank)
+                 elif combined not in next_states or rank < next_states[combined][:4]:
+-                    next_states[combined] = (*rank, covered)
++                    next_states[combined] = (*rank, covered, alive)
+         beam = heapq.nsmallest(width, next_states.values())
+         if not beam:
+             break
