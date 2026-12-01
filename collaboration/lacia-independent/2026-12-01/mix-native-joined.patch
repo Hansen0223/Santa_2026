@@ -1,0 +1,127 @@
+--- a/solvers/graphs/mix.py
++++ b/solvers/graphs/mix.py
+@@ -1,18 +1,60 @@
+ """Reduce a program by combining alternative recipes across solution graphs."""
+ 
+ import argparse
++import ctypes
+ import heapq
+ import os
+ import random
+ import time
+ from collections import Counter, defaultdict
+ from concurrent.futures import ProcessPoolExecutor
++from functools import lru_cache
+ from pathlib import Path
+ 
+ from elf import read_puzzles, read_submission, score, write_submission
+ from graph import active_graph, compile_graph, first_recipes, recipes_from
+ 
+ 
++_I = ctypes.c_int64
++
++
++class _Join(ctypes.Structure):
++    _fields_ = [(x, _I) for x in ('out', 'a', 'b', 'op')]
++
++
++@lru_cache(maxsize=1)
++def _load_native_join_bank():
++    try:
++        lib = ctypes.CDLL(str(Path(__file__).resolve().with_name('mix_join_bank.so')))
++        f = lib.santa_mix_joins_v1
++        ints = ctypes.POINTER(_I)
++        f.argtypes = [ints, _I, ints, _I, ints, _I, _I, ctypes.POINTER(_Join), _I]
++        f.restype = _I
++        return f
++    except (OSError, AttributeError):
++        return None
++
++
++def _extend_native_joins(bank, values, anchors, limit):
++    if os.environ.get('SANTA_NATIVE_MIX_JOINS') != '1' or len(values) < 36:
++        return False
++    f = _load_native_join_bank()
++    if f is None:
++        return False
++    domain = (_I * len(values))(*values)
++    outputs = (_I * len(bank))(*bank)
++    bases = (_I * len(anchors))(*anchors)
++    result = (_Join * (16 * len(outputs)))()
++    n = f(domain, len(domain), outputs, len(outputs), bases, len(bases),
++          limit, result, len(result))
++    if not 0 <= n <= len(result):
++        return False
++    for i in range(n):
++        row = result[i]
++        bank[row.out].add((chr(row.op), row.a, row.b))
++    return True
++
++
+ def make_bank(puzzle, candidates, joins):
+     bank = defaultdict(set)
+     for program in candidates:
+@@ -25,6 +67,8 @@
+     common = Counter(value for program in candidates
+                      for value in first_recipes(puzzle, program))
+     anchors = sorted(seeds | set(value for value, _ in common.most_common(160)))
++    if _extend_native_joins(bank, values, anchors, puzzle.limit):
++        return bank
+     shared = [(a, bank[a]) for a in anchors if a in bank]
+     external = tuple(a for a in anchors if a not in bank)
+     shared_values = {a for a, _ in shared}
+--- /dev/null
++++ b/solvers/graphs/mix_join_bank.cpp
+@@ -0,0 +1,52 @@
++// Optional exact anchored join enumeration for mix.py.
++// Build beside mix.py: c++ -std=c++17 -O3 -shared -fPIC mix_join_bank.cpp -o mix_join_bank.so
++// Enable explicitly with SANTA_NATIVE_MIX_JOINS=1; Python remains the default.
++#include <algorithm>
++#include <cstdint>
++#include <unordered_set>
++
++using Int = std::int64_t;
++struct Join { Int out, a, b, op; };
++
++extern "C" Int santa_mix_joins_v1(const Int* values, Int nv,
++                                  const Int* outputs, Int no,
++                                  const Int* anchors, Int na, Int limit,
++                                  Join* result, Int cap) noexcept {
++    if (nv < 0 || no < 0 || na < 0 || cap < 0 || limit < 1 ||
++        limit > INT64_C(1000000000000000000)) return -1;
++    try {
++        std::unordered_set<Int> present;
++        present.reserve(static_cast<std::size_t>(nv));
++        for (Int i = 0; i < nv; ++i) {
++            if (values[i] < 1 || values[i] > limit) return -1;
++            present.insert(values[i]);
++        }
++        for (Int i = 0; i < na; ++i)
++            if (!present.count(anchors[i])) return -1;
++        Int n = 0;
++        auto emit = [&](Int out, Int a, Int b, char op) {
++            if (n >= cap) return false;
++            result[n++] = {out, a, b, op};
++            return true;
++        };
++        for (Int i = 0; i < no; ++i) {
++            const Int out = outputs[i];
++            if (!present.count(out)) return -1;
++            for (Int j = 0; j < na; ++j) {
++                const Int anchor = anchors[j];
++                if (out > anchor && present.count(out - anchor) &&
++                    !emit(out, std::min(anchor, out - anchor), std::max(anchor, out - anchor), '+')) return -1;
++                if (out + anchor <= limit && present.count(out + anchor) &&
++                    !emit(out, out + anchor, anchor, '-')) return -1;
++                if (anchor == out || anchor == 1) continue;
++                if (out % anchor == 0 && present.count(out / anchor) &&
++                    !emit(out, std::min(anchor, out / anchor), std::max(anchor, out / anchor), '*')) return -1;
++                if (out <= limit / anchor && present.count(out * anchor) &&
++                    !emit(out, out * anchor, anchor, '/')) return -1;
++            }
++        }
++        return n;
++    } catch (...) {
++        return -1;
++    }
++}
