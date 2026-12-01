@@ -1,0 +1,22 @@
+--- a/scc_select.py
++++ b/scc_select.py
+@@ -19,6 +19,10 @@
+ sys.path.insert(0, str(ROOT / "generative"))
+ from checkpoint import independent_score
+ from component_select import canonical
++try:
++    from component_select import _extend_native
++except ImportError:
++    _extend_native = None
+ from crossover_lns import load_solver
+ from elf import check, read_puzzles, read_submission, score, sha256, write_submission
+ from graph import active_graph, first_recipes
+@@ -76,6 +80,8 @@
+     primary = active_graph(puzzle, first_recipes(puzzle, tape))
+     values = tuple(dict.fromkeys((*puzzle.seeds, *primary)))
+     ways = {v: {canonical(r)} for v, r in primary.items()}
++    if _extend_native is not None and _extend_native(values, ways, puzzle.limit):
++        return primary, ways
+     # Preserve the original pair and operator order: capped buckets retain
+     # the first admitted recipes. Every value in ways already lies in range.
+     lookup = ways.get
