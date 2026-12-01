@@ -1,0 +1,44 @@
+--- a/solvers/graphs/mix.py
++++ b/solvers/graphs/mix.py
+@@ -25,8 +25,11 @@
+     common = Counter(value for program in candidates
+                      for value in first_recipes(puzzle, program))
+     anchors = sorted(seeds | set(value for value, _ in common.most_common(160)))
++    shared = [(a, bank[a]) for a in anchors if a in bank]
++    external = tuple(a for a in anchors if a not in bank)
++    shared_values = {a for a, _ in shared}
+     for output, recipes in bank.items():
+-        for anchor in anchors:
++        for anchor in external if output in shared_values else anchors:
+             addend = output - anchor
+             if addend in values:
+                 recipes.add(("+", min(anchor, addend), max(anchor, addend)))
+@@ -40,6 +43,28 @@
+             multiple = output * anchor
+             if multiple in values and multiple != output and anchor != output:
+                 recipes.add(("/", multiple, anchor))
++    # A bank output that is also an anchor visits each shared pair twice.
++    # Its two orientations share the same sum and product membership tests.
++    for i, (low, low_recipes) in enumerate(shared):
++        if low + low in values:
++            low_recipes.add(("-", low + low, low))
++        for high, high_recipes in shared[i + 1:]:
++            gap = high - low
++            if gap in values:
++                high_recipes.add(("+", min(low, gap), max(low, gap)))
++            total = low + high
++            if total in values:
++                low_recipes.add(("-", total, high))
++                high_recipes.add(("-", total, low))
++            if low != 1:
++                factor, remainder = divmod(high, low)
++                if not remainder and factor in values:
++                    high_recipes.add(("*", min(low, factor), max(low, factor)))
++            multiple = low * high
++            if multiple in values:
++                low_recipes.add(("/", multiple, high))
++                if low != 1:
++                    high_recipes.add(("/", multiple, low))
+     return bank
+ 
+ 
