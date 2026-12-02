@@ -1,0 +1,71 @@
+--- a/solvers/native/matrix_recover.cpp
++++ b/solvers/native/matrix_recover.cpp
+@@ -7,6 +7,7 @@
+ #include <map>
+ #include <set>
+ #include <tuple>
++#include <unordered_map>
+ #include <vector>
+ using namespace std;
+ using I=int64_t;
+@@ -17,6 +18,18 @@
+     set<vector<I>> initial;
+     I cap;
+     bool wide=false;
++    using Key=pair<I,I>;
++    using SparseHits=vector<pair<size_t,Hit>>;
++    struct Hash {
++        size_t operator()(const Key& k) const noexcept {
++            uint64_t x=uint64_t(k.first)*UINT64_C(0x9e3779b97f4a7c15);
++            uint64_t y=uint64_t(k.second)*UINT64_C(0xd6e8feb86659fd93);
++            return x^(y+(x<<6)+(x>>2));
++        }
++    };
++    // Each Recover belongs to one row; cap, noise and target order are fixed.
++    // Bound memo storage and leave the literal path for nonstandard long rows.
++    unordered_map<Key,SparseHits,Hash> pair_memo;
+     I noise(I x)const{return min(I(4096),max(wide?I(1024):I(6),x/50));}
+     static I rounded(I a,I b){return a/b+(a%b>=(b+1)/2);}
+     void add(vector<I> parts){
+@@ -53,15 +66,37 @@
+         if(out)*out={score,a,b,k,r,d,e};
+         return score;
+     }
++    void fit_pair(I a,I b,vector<Hit>& hits){
++        const Key key{a,b};
++        if(!wide && targets.size()<=128) {
++            auto found=pair_memo.find(key);
++            if(found!=pair_memo.end()) {
++                for(const auto& [q,trial]:found->second)
++                    if(trial.value>hits[q].value) hits[q]=trial;
++                return;
++            }
++            if(pair_memo.size()<4096) {
++                auto& work=pair_memo.try_emplace(key).first->second;
++                for(size_t q=0;q<targets.size();++q){
++                    Hit trial;
++                    if(weight(targets[q],a,b,&trial)<=0) continue;
++                    work.emplace_back(q,trial);
++                    if(trial.value>hits[q].value)hits[q]=trial;
++                }
++                return;
++            }
++        }
++        for(size_t q=0;q<targets.size();++q){
++            Hit trial;
++            if(weight(targets[q],a,b,&trial)>hits[q].value)hits[q]=trial;
++        }
++    }
+     Model fit(vector<I> h){
+         sort(h.begin(),h.end());h.erase(unique(h.begin(),h.end()),h.end());
+         vector<Hit> hits(targets.size());
+         for(size_t i=0;i<h.size();++i)for(size_t j=i;j<h.size();++j){
+             I a=h[i],b=h[j];if(a>cap/b)continue;
+-            for(size_t q=0;q<targets.size();++q){
+-                Hit trial;
+-                if(weight(targets[q],a,b,&trial)>hits[q].value)hits[q]=trial;
+-            }
++            fit_pair(a,b,hits);
+         }
+         double score=-(wide?21.:11.)*h.size();
+         int direct=0;set<pair<I,I>> pairs;
