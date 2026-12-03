@@ -1,0 +1,20 @@
+diff --git a/solvers/native/matrix_recover.cpp b/solvers/native/matrix_recover.cpp
+--- a/solvers/native/matrix_recover.cpp
++++ b/solvers/native/matrix_recover.cpp
+@@ -29,9 +29,13 @@
+         if(a>cap/b)return 0;
+         I center=a*b, k=rounded(t,center);
+         if(k<1 || k>1000000000)return 0;
+-        I r=t-k*center;
+-        I d=(r<0?-1:1)*rounded(abs(r),k),e=r-k*d;
+-        I rad=noise(min(a,b));
++        I r=t-k*center, ar=abs(r);
++        I rad=noise(min(a,b)), span=(5*rad)/4;
++        // A fitting split needs both |d| and |e| at most span, so
++        // |r| <= k*span+span. A direct fit also lies inside this bound.
++        // rad <= 4096 and k <= 1e9, so the product cannot overflow.
++        if(ar>(k+1)*span)return 0;
++        I d=(r<0?-1:1)*rounded(ar,k),e=r-k*d;
+         double direct=double(abs(r))/rad;
+         // Corrections may be applied before and after the final multiplication.
+         // Large integer k then amplifies the inner, still-small correction.
