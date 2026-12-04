@@ -1,0 +1,59 @@
+diff --git a/solvers/native/virtual.cpp b/solvers/native/virtual.cpp
+index 4c209cb..09c80f1 100644
+--- a/solvers/native/virtual.cpp
++++ b/solvers/native/virtual.cpp
+@@ -17,6 +17,45 @@ struct Edge {
+ using Plan = vector<Edge>;
+ static int join_mode=0;
+ 
++// Sort positive keys in place, retaining the ordinary pair ordering on ties.
++template<class Entry>
++void sort_near_msd(Entry* first, size_t n, int shift) {
++    if(n<96 || shift<0) { std::sort(first,first+n); return; }
++    size_t next[256]={}, end[256];
++    auto digit=[=](const Entry& v) {return (uint64_t(v.first)>>shift)&255;};
++    for(size_t i=0;i<n;++i) ++next[digit(first[i])];
++    size_t pos=0;
++    for(size_t j=0;j<256;++j) {
++        auto count=next[j]; next[j]=pos; pos+=count; end[j]=pos;
++    }
++    for(size_t j=0;j<256;++j) {
++        while(next[j]<end[j]) {
++            const auto k=digit(first[next[j]]);
++            if(j==k) ++next[j];
++            else std::swap(first[next[j]],first[next[k]++]);
++        }
++    }
++    pos=0;
++    for(size_t j=0;j<256;++j) {
++        if(end[j]-pos>1) sort_near_msd(first+pos,end[j]-pos,shift-8);
++        pos=end[j];
++    }
++}
++
++template<class Int>
++void sort_near_inplace(std::vector<std::pair<Int,int>>& in) {
++    if(in.size()<2048) { std::sort(in.begin(),in.end()); return; }
++    uint64_t lo=uint64_t(in.front().first), hi=lo;
++    for(const auto& e:in) {
++        auto key=uint64_t(e.first);
++        lo=std::min(lo,key); hi=std::max(hi,key);
++    }
++    const auto varying=lo^hi;
++    if(!varying) { std::sort(in.begin(),in.end()); return; }
++    const int shift=(63-__builtin_clzll(varying))&~7;
++    sort_near_msd(in.data(),in.size(),shift);
++}
++
+ struct LiveBank {
+     const Int limit;
+     const size_t max_entries;
+@@ -93,7 +132,7 @@ struct LiveBank {
+         for(int price=0;price<3;++price) {
+             auto &added=fresh[price], &old=near[price];
+             if(added.empty()) continue;
+-            sort(added.begin(),added.end());
++            sort_near_inplace(added);
+             if(old.empty()) { old.swap(added); continue; }
+             size_t boundary=old.size();
+             old.insert(old.end(),added.begin(),added.end());
