@@ -1,0 +1,44 @@
+--- a/solvers/native/virtual.cpp
++++ b/solvers/native/virtual.cpp
+@@ -111,22 +111,36 @@
+         if(price==1) one.push_back(id);
+         fresh[price].emplace_back(v,id);
+     }
+-    void join(int i,int j,int price) {
+-        Int a=nodes[i].v,b=nodes[j].v;
++    void join_values(int i,int j,Int a,Int b,int price) {
+         remember(a+b,i,j,'+',price);
+         if(a>b) { remember(a-b,i,j,'-',price); if(a%b==0) remember(a/b,i,j,'/',price); }
+         if(b>a) { remember(b-a,j,i,'-',price); if(b%a==0) remember(b/a,j,i,'/',price); }
+         if(a<=limit/b) remember(a*b,i,j,'*',price);
+     }
++    void join(int i,int j,int price) {
++        join_values(i,j,nodes[i].v,nodes[j].v,price);
++    }
+     void extend(const vector<Int>& values) {
+         missing_three.clear();
+         size_t first=zero.size(), old1=one.size();
+         for(Int v:values) remember(v,-1,-1,0,0);
+         for(size_t i=first;i<zero.size();++i)
+             for(size_t j=0;j<=i;++j) join(zero[i],zero[j],1);
+-        for(size_t i=0;i<one.size();++i) {
+-            if(nodes[one[i]].cost!=1) continue;
+-            for(size_t j=(i<old1?first:0);j<zero.size();++j) join(one[i],zero[j],2);
++        array<Int,128> paid_values;
++        if (zero.size()<=paid_values.size()) {
++            for(size_t j=0;j<zero.size();++j) paid_values[j]=nodes[zero[j]].v;
++            for(size_t i=0;i<one.size();++i) {
++                int a=one[i];
++                if(nodes[a].cost!=1) continue;
++                Int value=nodes[a].v;
++                for(size_t j=(i<old1?first:0);j<zero.size();++j)
++                    join_values(a,zero[j],value,paid_values[j],2);
++            }
++        } else {
++            for(size_t i=0;i<one.size();++i) {
++                if(nodes[one[i]].cost!=1) continue;
++                for(size_t j=(i<old1?first:0);j<zero.size();++j) join(one[i],zero[j],2);
++            }
+         }
+         if(staged) return;
+         for(int price=0;price<3;++price) {
