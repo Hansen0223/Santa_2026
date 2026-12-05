@@ -1,0 +1,15 @@
+diff --git a/solvers/native/matrix_recover.cpp b/solvers/native/matrix_recover.cpp
+--- a/solvers/native/matrix_recover.cpp
++++ b/solvers/native/matrix_recover.cpp
+@@ -61,7 +61,10 @@
+             double splitMass=(2*double(abs(d))+1)*(2*double(abs(e))+1);
+             uncertainty=min(uncertainty,min(directMass,splitMass)*(1+log2(1.+abs(r))*.2));
+         }
+-        double information=log2(double(center)/(2*uncertainty+1));
++        double denominator=2*uncertainty+1;
++        // log2(11) is strictly below 3.5, with margin even after double rounding.
++        if(wide && double(center)<=11.*denominator)return 0;
++        double information=log2(double(center)/denominator);
+         if(information<3.5)return 0;
+         double score=min(13.,information)*(.78+.22/(1+fit));
+         if(k==1)score+=2;
