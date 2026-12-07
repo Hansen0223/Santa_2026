@@ -1,0 +1,76 @@
+--- a/solvers/native/virtual.cpp
++++ b/solvers/native/virtual.cpp
+@@ -56,6 +56,38 @@
+     sort_near_msd(in.data(),in.size(),shift);
+ }
+ 
++// Stable compressed rows: offsets for each residue, contiguous node IDs.
++struct ResidueColumn {
++    vector<int> ids;
++    vector<size_t> offsets;
++    bool empty() const { return offsets.empty(); }
++    struct Bin {
++        vector<int>::const_iterator first, last;
++        auto begin() const { return first; }
++        auto end() const { return last; }
++        size_t size() const { return last-first; }
++        int operator[](size_t i) const { return first[i]; }
++    };
++    Bin operator[](size_t r) const {
++        return {ids.begin()+offsets[r],ids.begin()+offsets[r+1]};
++    }
++    void fill(int m,const vector<pair<Int,int>>& near,vector<uint16_t>& residue) {
++        offsets.assign(size_t(m)+1,0);
++        for(size_t i=0;i<near.size();++i) {
++            size_t r=near[i].first%m;
++            residue[i]=uint16_t(r);
++            ++offsets[r+1];
++        }
++        for(int i=1;i<=m;++i) offsets[i]+=offsets[i-1];
++        ids.resize(near.size());
++        // Reverse scatter using each bin's original exclusive end. Restoring
++        // the end array by shifting preserves order within every bin.
++        for(size_t i=near.size();i>0;--i)
++            ids[--offsets[residue[i-1]+1]]=near[i-1].second;
++        for(int r=0;r<m;++r) offsets[r]=offsets[r+1];
++        offsets[m]=near.size();
++    }
++};
+ struct LiveBank {
+     const Int limit;
+     const size_t max_entries;
+@@ -64,7 +96,7 @@
+     vector<int> zero, one;
+     array<vector<pair<Int,int>>,3> near, fresh;
+     vector<int> moduli{16, 81, 125, 256, 1024, 4096};
+-    vector<vector<vector<int>>> columns;
++    vector<ResidueColumn> columns;
+     unordered_set<Int> missing_three;
+     unordered_map<Int,uint64_t> scaffold;
+     vector<uint64_t> masks;
+@@ -155,13 +187,12 @@
+         }
+         if(join_mode&2) {
+             columns.clear(); columns.resize(moduli.size());
++            vector<uint16_t> residue;
+             for(size_t j=0;j<moduli.size();++j) {
+                 int m=moduli[j];
+                 if(index.get(m)<0) continue;
+-                columns[j].resize(m);
+-                // A value's price is read from the current graph. Keeping the
+-                // values in numeric order permits conditional nearest neighbors.
+-                for(const auto &entry:near[2]) columns[j][entry.first%m].push_back(entry.second);
++                if(residue.empty()) residue.resize(near[2].size());
++                columns[j].fill(m,near[2],residue);
+             }
+         }
+     }
+@@ -518,7 +549,7 @@
+             int scale=bank.index.get(m);
+             if(v<m*2) continue;
+             for(int up=0;up<2;++up) {
+-                auto &bin=bank.columns[j][up?(m-v%m)%m:v%m];
++                auto bin=bank.columns[j][up?(m-v%m)%m:v%m];
+                 auto evaluate=[&](int k) {
+                     int id=bin[k]; Int a=bank.nodes[id].v;
+                     if(up) {
