@@ -1,0 +1,56 @@
+--- a/solvers/native/virtual.cpp
++++ b/solvers/native/virtual.cpp
+@@ -78,12 +78,15 @@
+             residue[i]=uint16_t(r);
+             ++offsets[r+1];
+         }
++        scatter(m,near,residue,65535);
++    }
++    void scatter(int m,const vector<pair<Int,int>>& near,const vector<uint16_t>& residue,int mask) {
+         for(int i=1;i<=m;++i) offsets[i]+=offsets[i-1];
+         ids.resize(near.size());
+         // Reverse scatter using each bin's original exclusive end. Restoring
+         // the end array by shifting preserves order within every bin.
+         for(size_t i=near.size();i>0;--i)
+-            ids[--offsets[residue[i-1]+1]]=near[i-1].second;
++            ids[--offsets[(residue[i-1]&mask)+1]]=near[i-1].second;
+         for(int r=0;r<m;++r) offsets[r]=offsets[r+1];
+         offsets[m]=near.size();
+     }
+@@ -188,10 +191,35 @@
+         if(join_mode&2) {
+             columns.clear(); columns.resize(moduli.size());
+             vector<uint16_t> residue;
++            unsigned active=0;
++            int dyadic=0, highest=0;
+             for(size_t j=0;j<moduli.size();++j) {
+                 int m=moduli[j];
+                 if(index.get(m)<0) continue;
+-                if(residue.empty()) residue.resize(near[2].size());
++                active|=1u<<j;
++                if(!(m&(m-1))) { ++dyadic; highest=max(highest,m); }
++            }
++            if(active) residue.resize(near[2].size());
++            if(dyadic>1) {
++                // A smaller dyadic bucket is a disjoint union of larger-modulus buckets.
++                vector<size_t> histogram(highest,0);
++                for(size_t i=0;i<near[2].size();++i) {
++                    int r=near[2][i].first&(highest-1);
++                    residue[i]=uint16_t(r);
++                    ++histogram[r];
++                }
++                for(size_t j=0;j<moduli.size();++j) {
++                    int m=moduli[j];
++                    if(!(active&(1u<<j)) || (m&(m-1))) continue;
++                    auto &column=columns[j];
++                    column.offsets.assign(size_t(m)+1,0);
++                    for(int r=0;r<highest;++r) column.offsets[(r&(m-1))+1]+=histogram[r];
++                    column.scatter(m,near[2],residue,m-1);
++                }
++            }
++            for(size_t j=0;j<moduli.size();++j) {
++                int m=moduli[j];
++                if(!(active&(1u<<j)) || (dyadic>1 && !(m&(m-1)))) continue;
+                 columns[j].fill(m,near[2],residue);
+             }
+         }
